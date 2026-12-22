@@ -1,0 +1,46 @@
+{
+  "name": "leeway",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A planner that schedules your work around your life and tells you exactly how much time you can afford to lose.",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "vite build && node scripts/build-server.mjs",
+    "build:single": "LEEWAY_SINGLE=1 vite build",
+    "start": "npm run build && node dist/server/index.js",
+    "serve": "node dist/server/index.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "e2e": "npm run build && playwright test",
+    "bench": "tsx scripts/bench.ts",
+    "check": "npm run typecheck && npm test && npm run e2e"
+  },
+  "dependencies": {
+    "@fontsource/barlow": "^5.3.1",
+    "@fontsource/barlow-condensed": "^5.3.1",
+    "@hono/node-server": "^2.1.13",
+    "hono": "^5.0.4",
+    "ical.js": "^2.2.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.63.0",
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "esbuild": "^0.28.2",
+    "fast-check": "^5.0.1",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^5.1.2"
+  }
+}

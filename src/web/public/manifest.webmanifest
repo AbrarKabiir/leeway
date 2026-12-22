@@ -1,0 +1,10 @@
+{
+  "name": "Leeway", "short_name": "Leeway", "start_url": "./", "scope": "./", "display": "standalone",
+  "description": "A planner that schedules your work around your life and tells you exactly how much time you can afford to lose.",
+  "background_color": "#ffffff", "theme_color": "#ffffff",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

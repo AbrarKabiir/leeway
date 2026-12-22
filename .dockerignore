@@ -1,0 +1,7 @@
+node_modules
+dist
+dist-single
+data
+test-results
+playwright-report
+.git
