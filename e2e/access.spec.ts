@@ -4,6 +4,8 @@ import { add, begin, closeDialog, dialog, expect, settings, test } from "./helpe
 
 /** WCAG A and AA, by machine. Animations are off, so nothing is measured half faded in. */
 async function clean(p: Page, where: string) {
+  // Whatever happens to be scrolled under a sticky bar is not a small target.
+  await p.addStyleTag({ content: ".dialog > header, .dialog > footer { position: static !important; }" });
   const r = await new AxeBuilder({ page: p }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
   // A block is as tall as it is long, so a short one is small. Every one of them can also be opened from the list.
   const essential = (rule: string, html: string) => rule === "target-size" && html.includes('class="tile');
@@ -16,8 +18,11 @@ async function contained(p: Page, where: string) {
     const box = d.getBoundingClientRect();
     const bad = [...d.querySelectorAll("input:not(.sr), button, select, textarea, li, p, b")].filter((el) => {
       const r = el.getBoundingClientRect();
+      // Text wider than its own box is as broken as a box outside its dialog.
+      if (el.matches("button") && el.scrollWidth > el.clientWidth + 1) return true;
       return r.width > 1 && (r.right > box.right - 8 || r.left < box.left + 4);
     });
+    bad.push(...[...d.querySelectorAll(".choice span")].filter((el) => el.scrollWidth > el.clientWidth));
     return [...bad.map((el) => `${el.tagName}.${el.className} ${el.textContent!.slice(0, 20)}`), ...(d.scrollWidth > d.clientWidth ? ["scrolls sideways"] : [])];
   });
   expect.soft(out, where).toEqual([]);
@@ -44,6 +49,7 @@ for (const colorScheme of ["light", "dark"] as const)
       const p = await device(options);
       const visit = visitor(p);
       await visit("task", () => p.locator(".tasks .item .body").first().click());
+      await visit("habit", () => p.locator(".tasks .item").filter({ hasText: "Flashcards" }).locator(".body").click());
       await visit("settings", () => settings(p));
       await visit("time off", () => p.locator(".sign").getByRole("button", { name: "Take time off" }).click());
       await visit("palette", () => p.getByRole("button", { name: "Find or do anything" }).click());

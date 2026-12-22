@@ -177,7 +177,13 @@ export function CheckIns() {
           </li>
         ))}
       </ul>
-      {list.length > 1 && <button type="button" className="text" onClick={() => (checkIn(ws, list, "missed", now), app.toast("Cleared. The plan has been redone.", true))}>None of these happened</button>}
+      {list.length > 1 && (
+        <div className="actions all">
+          {list.length > 4 && <span>{list.length - 4} earlier</span>}
+          <button type="button" className="text" onClick={() => (checkIn(ws, list, "worked", now), app.toast(`Logged ${list.length} blocks as planned.`, true))}>All {list.length} as planned</button>
+          <button type="button" className="text" onClick={() => (checkIn(ws, list, "missed", now), app.toast("Cleared. The plan has been redone.", true))}>None happened</button>
+        </div>
+      )}
     </section>
   );
 }

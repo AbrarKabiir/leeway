@@ -37,6 +37,19 @@ test("a block that passes unconfirmed is asked about once, and planned again if 
   await expect(tile(p, "Problem set")).toHaveAttribute("aria-label", /3:\d\d/);
 });
 
+test("a whole day of blocks can be answered at once", async ({ device }) => {
+  const p = await device();
+  await begin(p);
+  for (const t of ["Alpha", "Bravo", "Charlie", "Delta", "Echo"]) await add(p, `${t} 30m by fri`);
+  for (let i = 0; i < 24; i++) await p.clock.fastForward("15:00");
+  const ask = p.getByLabel("Check in", { exact: true });
+  await expect(ask).toContainText("1 earlier");
+  await ask.getByRole("button", { name: "All 5 as planned" }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(p.locator(".tile.past")).toHaveCount(5);
+  await expect(task(p, "Alpha")).toContainText("30m of 30m");
+});
+
 test("saying it was done counts the time", async ({ device }) => {
   const p = await device();
   await begin(p);

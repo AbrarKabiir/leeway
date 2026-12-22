@@ -151,6 +151,7 @@ button.chip:hover .icon { opacity: 1; }
 .checkins h2 { font-size: 17px; font-weight: 600; }
 .checkins .hint { margin-top: 2px; }
 .checkins li { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.checkins .all { gap: 4px 16px; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 15px; color: var(--soft); }
 .checkins li:last-child { border: 0; padding-bottom: 0; }
 .checkins li p { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 8px; font-size: 15px; }
 .checkins li b { font-weight: 600; overflow-wrap: anywhere; }
@@ -278,6 +279,8 @@ button.chip:hover .icon { opacity: 1; }
 .choice label + label { border-left: 1px solid var(--line); }
 .choice input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; cursor: pointer; }
 .choice span { display: grid; place-items: center; min-height: 38px; padding: 0 6px; font-size: 15px; font-weight: 500; text-align: center; line-height: 1.1; }
+.choice label:nth-of-type(n + 4) span, .choice label:has(~ label:nth-of-type(4)) span { font-size: 14px; padding: 0 4px; }
+.choice label:nth-of-type(4), .choice label:has(~ label:nth-of-type(4)) { flex: 1 1 auto; }
 .choice label:hover span { background: var(--shade); }
 .choice input:checked + span { background: var(--ink); color: var(--raised); }
 .choice input:focus-visible + span { outline: 2.5px solid var(--go); outline-offset: -4px; }
