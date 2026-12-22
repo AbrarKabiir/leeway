@@ -165,7 +165,7 @@ function Tile({ p, col, width, h24, drag }: { p: Piece; col: number; width: numb
       className={`tile ${item.look} ${fit} ${moving ? "moving" : ""} ${item.move ? "movable" : ""}`}
       aria-label={`${item.title}, ${fmtRange(item.start, item.end, h24)}`}
       onPointerDown={(e) => item.move && drag.begin(e, item, "move")}
-      onClick={() => !drag.justDragged() && item.open()}
+      onClick={(e) => !(e.detail && drag.endedDrag()) && item.open()}
       onKeyDown={(e) => drag.key(e, item)}
     >
       <span className="name">
@@ -321,11 +321,19 @@ interface Moving {
 function useDrag(app: App, grid: { current: HTMLDivElement | null }, from: Day, days: number, h24: boolean) {
   const [moving, setMoving] = useState<Moving | null>(null);
   const [making, setMaking] = useState<{ day: Day; start: Wall; end: Wall } | null>(null);
-  const last = useRef(0);
+  /** A drag ends in a click, which is not meant as one. It always comes before the next press. */
+  const ended = useRef(false);
   const stop = useRef<(() => void) | null>(null);
   const latest = useRef(app);
   latest.current = app;
-  useEffect(() => () => stop.current?.(), []);
+  useEffect(() => {
+    const press = () => void (ended.current = false);
+    addEventListener("pointerdown", press, true);
+    return () => {
+      removeEventListener("pointerdown", press, true);
+      stop.current?.();
+    };
+  }, []);
 
   /** The wall minute under the pointer. */
   const locate = (x: number, y: number): Wall => {
@@ -367,7 +375,7 @@ function useDrag(app: App, grid: { current: HTMLDivElement | null }, from: Day, 
       removeEventListener("pointercancel", cancel);
       removeEventListener("keydown", esc, true);
       stop.current = null;
-      if (live) last.current = performance.now();
+      if (live) ended.current = true;
       onEnd(dropped && live);
     };
     const up = () => finish(true);
@@ -382,7 +390,7 @@ function useDrag(app: App, grid: { current: HTMLDivElement | null }, from: Day, 
 
   return {
     moving, making,
-    justDragged: () => performance.now() - last.current < 80,
+    endedDrag: () => ended.current,
     begin(e: RPointerEvent, item: Item, how: "move" | "resize") {
       // Touch scrolls the calendar; times can be changed in the editor instead.
       if (e.button !== 0 || e.pointerType === "touch" || !item.move) return;

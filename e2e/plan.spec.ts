@@ -1,4 +1,4 @@
-import { add, begin, closeDialog, composer, dialog, expect, leeway, task, test, tile, toast } from "./helpers.ts";
+import { NOW, add, begin, closeDialog, composer, dialog, expect, leeway, task, test, tile, toast } from "./helpers.ts";
 
 test("a first visit shows a sample week that is on time", async ({ device }) => {
   const p = await device();
@@ -115,6 +115,40 @@ test("Escape in the middle of a drag puts the block back", async ({ device }) =>
   await expect(p.locator(".tile.moving")).toHaveCount(0);
   await expect(tile(p, "Alpha")).toHaveAttribute("aria-label", before!);
   await expect(dialog(p)).toHaveCount(0);
+});
+
+test("only the click that ends a drag is ignored, however fast or slow the hand", async ({ device }) => {
+  const p = await device();
+  await begin(p);
+  // The first is under way once the clock moves, and work under way stays put. The second can be dragged.
+  await add(p, "Alpha 1h by fri");
+  await add(p, "Beta 1h by fri");
+  await p.clock.pauseAt(new Date(Date.parse(NOW) + 60_000));
+  const drag = async () => {
+    const a = (await tile(p, "Beta").boundingBox())!;
+    await p.mouse.move(a.x + 30, a.y + 8);
+    await p.mouse.down();
+    await p.mouse.move(a.x + 30, a.y + 38, { steps: 4 });
+    await p.clock.runFor(50);
+    await expect(p.locator(".tile.moving")).toHaveCount(1);
+  };
+  // Given up, and let go of a good while later: the block must not open.
+  await drag();
+  await p.keyboard.press("Escape");
+  await p.clock.runFor(500);
+  await p.mouse.up();
+  await p.clock.runFor(100);
+  await expect(dialog(p)).toHaveCount(0);
+  // Dropped, then clicked almost at once: it must.
+  await drag();
+  await p.mouse.up();
+  await p.clock.runFor(20);
+  await expect(tile(p, "Beta")).toHaveClass(/pin/);
+  await expect(dialog(p)).toHaveCount(0);
+  const a = (await tile(p, "Beta").boundingBox())!;
+  await p.mouse.click(a.x + 30, a.y + 8);
+  await p.clock.runFor(50);
+  await expect(dialog(p)).toBeVisible();
 });
 
 test("dragging across empty space makes an event", async ({ device }) => {
