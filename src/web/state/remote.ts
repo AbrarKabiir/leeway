@@ -7,10 +7,19 @@ export type SyncState =
   | { at: "synced" | "syncing" | "offline"; who: string | null }
   | { at: "problem"; who: string | null; message: string };
 
+export type Term = "month" | "year";
+/** What this server charges, if it does. */
+export interface Offer {
+  trialDays: number;
+  prices: { term: Term; amount: number; currency: string }[];
+}
 export interface Account {
   name: string;
   feed: string | null;
+  /** Null where nothing is for sale. */
+  plan: { state: "trial" | "paid" | "failing" | "ended"; trialEnds: number } | null;
 }
+const PAUSED = "Sync is paused until you subscribe. Your plan still works on this device.";
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -42,6 +51,7 @@ export class ServerSync {
   account: Account | null = null;
   available = false;
   signups = false;
+  offer: Offer | null = null;
   private stream: EventSource | null = null;
   private running = false;
   private again = false;
@@ -56,10 +66,11 @@ export class ServerSync {
 
   async connect() {
     try {
-      const s = await api<{ app: string; signups: boolean; account: Account | null }>("/server");
+      const s = await api<{ app: string; signups: boolean; account: Account | null; offer: Offer | null }>("/server");
       if (s.app !== "leeway") return;
       this.available = true;
       this.signups = s.signups;
+      this.offer = s.offer;
       if (s.account) await this.adopt(s.account);
       else if (this.ws.getMeta("account")) this.set({ at: "problem", who: this.ws.getMeta<string>("account")!, message: "Signed out. Sign in to keep syncing." });
       this.changed();
@@ -97,12 +108,40 @@ export class ServerSync {
     await this.sync();
   }
 
-  async leave() {
+  /** True once a trial has run out unpaid: this device may read from the server but not write to it. */
+  get paused() {
+    return this.account?.plan?.state === "ended";
+  }
+
+  /** Off to Stripe, to pay or to manage what is already paid. */
+  async pay(term: Term | null) {
+    const { url } = await api<{ url: string }>(term ? "/billing/checkout" : "/billing/manage", term ? { term } : {});
+    location.assign(url);
+  }
+  /** Back from Stripe: ask how things stand now. */
+  async settle(): Promise<Account["plan"]> {
+    if (!this.account) return null;
+    this.account = await api<Account>("/billing/refresh", {});
+    this.changed();
     await this.sync();
+    return this.account?.plan ?? null;
+  }
+
+  /** Returns true if this device was left empty. */
+  async leave(): Promise<boolean> {
+    await this.sync();
+    if (this.paused && this.ws.dirty.size) {
+      // These changes exist nowhere else, so signing out must not take them away.
+      await api("/logout", {}).catch(() => {});
+      this.drop();
+      this.ws.setMeta("account", null);
+      return false;
+    }
     if (this.ws.dirty.size) throw new ApiError("Some changes have not reached the server yet. Connect and try again.", 0);
     await api("/logout", {}).catch(() => {});
     this.drop();
     await this.ws.erase();
+    return true;
   }
   drop() {
     this.stream?.close();
@@ -143,10 +182,15 @@ export class ServerSync {
     const who = this.account.name;
     if (this.state.at !== "synced") this.set({ at: "syncing", who });
     try {
+      if (this.paused) {
+        // They may have subscribed from another device since.
+        const now = (await api<{ account: Account | null }>("/server")).account;
+        if (now && this.account) this.account = now;
+      }
       for (let more = true; more; ) {
         const sent = new Map<string, Doc>();
         for (const id of this.ws.dirty) {
-          if (sent.size === BATCH) break;
+          if (sent.size === BATCH || this.paused) break;
           const d = this.ws.get(id);
           if (d) sent.set(id, d);
         }
@@ -158,12 +202,18 @@ export class ServerSync {
         for (const id of this.ws.receive(r.docs.filter(isDoc))) this.ws.dirty.add(id);
         this.ws.delivered(sent);
         this.ws.setMeta("cursor", r.seq);
-        more = r.more || this.ws.dirty.size > 0;
+        more = r.more || (this.ws.dirty.size > 0 && !this.paused);
       }
       this.failures = 0;
-      this.set({ at: "synced", who });
+      this.set(this.paused ? { at: "problem", who, message: PAUSED } : { at: "synced", who });
     } catch (e) {
       const err = e as ApiError;
+      if (err.status === 402 && this.account?.plan) {
+        // The trial ran out while this page was open.
+        this.account = { ...this.account, plan: { ...this.account.plan, state: "ended" } };
+        this.again = true;
+        return;
+      }
       if (err.status === 401) {
         this.stream?.close();
         this.account = null;

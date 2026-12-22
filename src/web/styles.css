@@ -356,6 +356,9 @@ button.chip:hover .icon { opacity: 1; }
 .mini { display: flex; align-items: center; gap: 6px; font-size: 14px; }
 .error { color: var(--bad); font-weight: 500; }
 .account { display: grid; gap: 12px; }
+.start { justify-self: start; }
+.plan { display: grid; gap: 10px; padding: 14px 16px; border-radius: 10px; background: var(--shade); }
+.settings > section { scroll-margin-top: 60px; }
 .confirm { display: grid; gap: 12px; padding: 14px 16px; border: 1.5px solid var(--stop); border-radius: 10px; }
 .begin > .field { margin-top: 14px; margin-bottom: 18px; }
 

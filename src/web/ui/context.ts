@@ -12,7 +12,8 @@ export type Open =
   | { at: "event"; id: string; occ: Occurrence | null; fresh?: boolean }
   | { at: "imported"; title: string; calendar: string; start: Wall; end: Wall }
   | { at: "rescue"; jobId: string }
-  | { at: "off" | "settings" | "palette" | "keys" | "focus" | "begin" };
+  | { at: "settings"; part?: "account" }
+  | { at: "off" | "palette" | "keys" | "focus" | "begin" };
 
 export interface App {
   ws: Workspace;

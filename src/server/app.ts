@@ -8,6 +8,7 @@ import { exportIcs, importIcs, importRange } from "../core/ics.ts";
 import { planWorld, readWorld } from "../core/model.ts";
 import { isZone, utcToWall } from "../core/time.ts";
 import { Limiter, checkPassword, digest, hashPassword, newToken } from "./auth.ts";
+import type { Billing } from "./billing.ts";
 import { QuotaError, type Store, type User } from "./db.ts";
 import { FetchError, fetchCalendar, type FetchOptions } from "./fetchCalendar.ts";
 
@@ -17,6 +18,8 @@ export interface Config {
   /** Trust X-Forwarded-* from a reverse proxy. */
   proxied: boolean;
   fetchOptions?: FetchOptions;
+  /** Left out, every account is free. */
+  billing?: Billing | null;
 }
 
 type Env = { Variables: { user: User; token: string }; Bindings: { incoming?: { socket: { remoteAddress?: string } } } };
@@ -25,12 +28,16 @@ const MONTH = 30 * 86_400_000;
 const NAME = /^[\p{L}\p{N}][\p{L}\p{N}._@+-]{1,63}$/u;
 
 export function createApp(cfg: Config) {
-  const { store } = cfg;
+  const { store, billing } = cfg;
   const app = new Hono<Env>();
   const perName = new Limiter(10, 15 * 60_000);
   const perIp = new Limiter(60, 15 * 60_000);
   const feeds = new Limiter(60, 10 * 60_000);
   const imports = new Limiter(30, 10 * 60_000);
+  const money = new Limiter(20, 10 * 60_000);
+  /** What the server does for someone costs money to run; what their own device does stays free. */
+  const lapsed = (u: User) => billing?.standing(u).state === "ended";
+  const PAY = "Your free trial has ended. Subscribe to use this again.";
   /** Open live-update streams, by user. */
   const live = new Map<number, Set<(seq: number, from: string) => void>>();
   const clock = new Clock("srv" + newToken().toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8));
@@ -38,7 +45,7 @@ export function createApp(cfg: Config) {
   const https = (c: Context) => new URL(c.req.url).protocol === "https:" || (cfg.proxied && c.req.header("x-forwarded-proto") === "https");
   const ip = (c: Context<Env>) =>
     (cfg.proxied && c.req.header("x-forwarded-for")?.split(",").at(-1)?.trim()) || c.env?.incoming?.socket.remoteAddress || "local";
-  const bad = (c: Context, message: string, status: 400 | 401 | 403 | 404 | 409 | 413 | 429 | 502 | 507 = 400) => c.json({ error: message }, status);
+  const bad = (c: Context, message: string, status: 400 | 401 | 402 | 403 | 404 | 409 | 413 | 429 | 502 | 507 = 400) => c.json({ error: message }, status);
 
   app.use(
     secureHeaders({
@@ -62,10 +69,17 @@ export function createApp(cfg: Config) {
     const key = /^([\w-]{43})\.ics$/.exec(c.req.param("file"))?.[1];
     const user = key && store.byFeed(key);
     if (!user) return c.text("Not found", 404);
+    if (lapsed(user)) return c.text("This feed is paused until its owner subscribes.", 402);
     if (feeds.take(String(user.id))) return c.text("Slow down", 429);
     const w = readWorld(store.all(user.id));
     const text = exportIcs(w, planWorld(w, utcToWall(Date.now(), w.settings.tz)), { stamp: Date.now(), events: true });
     return c.body(text, 200, { "content-type": "text/calendar; charset=utf-8", "cache-control": "private, max-age=300" });
+  });
+
+  /** Stripe signs what it sends, so this needs no cookie and trusts no one else. */
+  app.post("/stripe", bodyLimit({ maxSize: 512 * 1024 }), async (c) => {
+    if (!billing) return c.text("Not found", 404);
+    return (await billing.receive(await c.req.text(), c.req.header("stripe-signature") ?? "")) ? c.text("ok") : c.text("Bad signature", 400);
   });
 
   const api = new Hono<Env>();
@@ -84,17 +98,17 @@ export function createApp(cfg: Config) {
     setCookie(c, COOKIE, token, { httpOnly: true, sameSite: "Lax", secure: https(c), path: "/", maxAge: MONTH / 1000 });
     return c.json(account(user));
   };
-  const account = (u: User) => ({ name: u.name, feed: u.feed ? `/feed/${u.feed}.ics` : null });
+  const account = (u: User) => ({ name: u.name, feed: u.feed ? `/feed/${u.feed}.ics` : null, plan: billing?.standing(u) ?? null });
   const credentials = async (c: Context<Env>) => {
     const b = (await c.req.json()) as { name?: unknown; password?: unknown };
     return typeof b?.name === "string" && typeof b.password === "string" && b.password.length <= 200
       ? { name: b.name.trim(), password: b.password } : null;
   };
 
-  api.get("/server", (c) => {
+  api.get("/server", async (c) => {
     const token = getCookie(c, COOKIE);
     const user = token ? store.byLogin(digest(token)) : null;
-    return c.json({ app: "leeway", signups: cfg.signups, account: user && account(user) });
+    return c.json({ app: "leeway", signups: cfg.signups, account: user && account(user), offer: (await billing?.offer()) ?? null });
   });
 
   api.post("/signup", async (c) => {
@@ -103,7 +117,7 @@ export function createApp(cfg: Config) {
     const b = await credentials(c);
     if (!b || !NAME.test(b.name)) return bad(c, "Use 2 to 64 letters, numbers or . _ - @ + for the name.");
     if (b.password.length < 8) return bad(c, "Use at least 8 characters for the password.");
-    const user = store.addUser(b.name, await hashPassword(b.password));
+    const user = store.addUser(b.name, await hashPassword(b.password), billing?.trialEnd() ?? null);
     return user ? enter(c, user) : bad(c, "That name is taken.", 409);
   });
 
@@ -151,6 +165,15 @@ export function createApp(cfg: Config) {
     if (perName.take(user.name.toLowerCase())) return bad(c, "Too many tries. Wait a few minutes.", 429);
     if (typeof b.password !== "string" || b.password.length > 200 || !(await checkPassword(b.password, user.pass)))
       return bad(c, "That password is not right.", 403);
+    if (billing && user.customer) {
+      try {
+        await billing.forget(user.customer);
+      } catch (e) {
+        // Deleting the account but going on charging for it would be the worst outcome of all.
+        console.error(e);
+        return bad(c, "Your subscription could not be cancelled just now, so nothing was deleted. Try again soon.", 502);
+      }
+    }
     store.dropUser(user.id);
     deleteCookie(c, COOKIE, { path: "/" });
     return c.json({});
@@ -158,6 +181,7 @@ export function createApp(cfg: Config) {
 
   api.post("/feed", async (c) => {
     const on = ((await c.req.json()) as { on?: unknown }).on === true;
+    if (on && lapsed(c.get("user"))) return bad(c, PAY, 402);
     const feed = on ? newToken() : null;
     store.setFeed(c.get("user").id, feed);
     return c.json({ feed: feed && `/feed/${feed}.ics` });
@@ -169,6 +193,8 @@ export function createApp(cfg: Config) {
     const docs = Array.isArray(b.docs) ? b.docs : [];
     if (docs.length > LIMITS.batch || !docs.every(isDoc)) return bad(c, "Those changes were not valid.");
     if (docs.some((d) => JSON.stringify(d).length > LIMITS.bytes)) return bad(c, "One of those records is too large.", 413);
+    // Reading stays open for good: nobody has to pay to get their own data back.
+    if (docs.length && lapsed(c.get("user"))) return bad(c, PAY, 402);
     const user = c.get("user").id;
     try {
       const seq = store.push(user, docs as Patch[]);
@@ -211,6 +237,7 @@ export function createApp(cfg: Config) {
   api.post("/calendar", async (c) => {
     const b = (await c.req.json()) as { id?: unknown; url?: unknown; tz?: unknown; name?: unknown };
     const user = c.get("user").id;
+    if (lapsed(c.get("user"))) return bad(c, PAY, 402);
     const wait = imports.take(String(user));
     if (wait) return bad(c, "Too many imports. Try again in a few minutes.", 429);
     if (typeof b.id !== "string" || !/^cal:[a-z0-9]{4,40}$/.test(b.id) || typeof b.url !== "string" || b.url.length > 2000)
@@ -235,6 +262,28 @@ export function createApp(cfg: Config) {
       return bad(c, message, 502);
     }
   });
+
+  const pay = (act: (u: User, c: Context<Env>, b: Billing) => Promise<Response>) => async (c: Context<Env>) => {
+    if (!billing) return bad(c, "Nothing is for sale here.", 404);
+    if (money.take(String(c.get("user").id))) return bad(c, "Too many tries. Wait a few minutes.", 429);
+    try {
+      return await act(c.get("user"), c, billing);
+    } catch (e) {
+      console.error(e);
+      return bad(c, "The payment service did not answer. Nothing was charged. Try again soon.", 502);
+    }
+  };
+  api.post("/billing/checkout", pay(async (u, c, b) => {
+    const term = ((await c.req.json()) as { term?: unknown }).term;
+    const url = term === "month" || term === "year" ? await b.checkout(u, term) : null;
+    return url ? c.json({ url }) : bad(c, "Choose a plan.");
+  }));
+  api.post("/billing/manage", pay(async (u, c, b) => (u.customer ? c.json({ url: await b.portal(u.customer) }) : bad(c, "There is no subscription yet."))));
+  /** Called on the way back from Stripe, so nobody who has just paid waits for a webhook. */
+  api.post("/billing/refresh", pay(async (u, c, b) => {
+    if (u.customer) await b.refresh(u.customer);
+    return c.json(account(store.byName(u.name) ?? u));
+  }));
 
   api.all("*", (c) => bad(c, "Not found.", 404));
   // Mounted last: Hono copies the routes that exist at this point.

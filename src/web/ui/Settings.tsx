@@ -1,9 +1,9 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { newId } from "../../core/doc.ts";
 import { WEEKDAYS, wallNow } from "../../core/time.ts";
 import type { Calendar, Hours, Settings as Prefs } from "../../core/types.ts";
 import { saveSettings } from "../state/actions.ts";
-import { ApiError, ServerSync, api } from "../state/remote.ts";
+import { ApiError, ServerSync, api, type Account, type Offer, type Term } from "../state/remote.ts";
 import { Choice, Dialog, DurationField, Icon, IconButton, Switch, fromTime, toTime } from "./bits.tsx";
 import { useApp } from "./context.ts";
 import { backup, readBackup, saveFile } from "./files.ts";
@@ -75,8 +75,8 @@ export function Begin({ onClose }: { onClose: () => void }) {
 }
 
 export type Theme = "auto" | "light" | "dark";
-export function SettingsDialog({ onClose, theme, onTheme, notify, onNotify }: {
-  onClose: () => void; theme: Theme; onTheme: (t: Theme) => void; notify: boolean; onNotify: (on: boolean) => void;
+export function SettingsDialog({ part, onClose, theme, onTheme, notify, onNotify }: {
+  part?: "account" | undefined; onClose: () => void; theme: Theme; onTheme: (t: Theme) => void; notify: boolean; onNotify: (on: boolean) => void;
 }) {
   const app = useApp();
   const { ws, world, sync } = app;
@@ -84,6 +84,10 @@ export function SettingsDialog({ onClose, theme, onTheme, notify, onNotify }: {
   const set = (x: Partial<Prefs>) => saveSettings(ws, x);
   const server = sync instanceof ServerSync ? sync : null;
   const own = ws.mode === "own";
+  const account = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (part) account.current?.scrollIntoView({ block: "start" });
+  }, [part]);
   return (
     <Dialog title="Settings" className="settings" onClose={onClose}>
       <section>
@@ -106,7 +110,7 @@ export function SettingsDialog({ onClose, theme, onTheme, notify, onNotify }: {
         <Calendars server={server?.account ? server : null} own={own} />
       </section>
       {server?.available && (
-        <section>
+        <section ref={account}>
           <h3>Account</h3>
           <AccountPanel sync={server} />
         </section>
@@ -194,6 +198,42 @@ function Calendars({ server, own }: { server: ServerSync | null; own: boolean })
   );
 }
 
+const money = (amount: number, currency: string) => {
+  const digits = new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits ?? 2;
+  const value = amount / 10 ** digits;
+  return new Intl.NumberFormat(undefined, { style: "currency", currency, minimumFractionDigits: Number.isInteger(value) ? 0 : digits }).format(value);
+};
+export const priceList = (o: Offer) => o.prices.map((p) => `${money(p.amount, p.currency)} a ${p.term}`).join(" or ");
+export const longDay = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "long" });
+
+/** What the account costs, and the way to pay, change or stop. Only shown where the server charges. */
+function PlanPanel({ sync, plan }: { sync: ServerSync; plan: NonNullable<Account["plan"]> }) {
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const go = (term: Term | null) => {
+    setBusy(true);
+    setError("");
+    sync.pay(term).catch((e: Error) => (setError(e.message), setBusy(false)));
+  };
+  const offer = sync.offer;
+  const paid = plan.state === "paid" || plan.state === "failing";
+  return (
+    <div className="plan">
+      {plan.state === "paid" && <p>You are subscribed. Thank you.</p>}
+      {plan.state === "failing" && <p className="bad">Your last payment did not go through. Update your card to keep syncing.</p>}
+      {plan.state === "trial" && <p>Your free trial runs until <b>{longDay(plan.trialEnds)}</b>. Subscribe now and you still pay nothing until then.</p>}
+      {plan.state === "ended" && <p>Your free trial has ended. Everything you made is still here and still works on this device. Subscribe to sync, follow calendars and share your feed again.</p>}
+      <div className="row">
+        {paid ? <button type="button" disabled={busy} onClick={() => go(null)}>{plan.state === "failing" ? "Update card" : "Manage or cancel"}</button>
+          : offer?.prices.map((p) => <button key={p.term} type="button" className={p.term === "month" ? "primary" : ""} disabled={busy} onClick={() => go(p.term)}>{money(p.amount, p.currency)} a {p.term}</button>)}
+      </div>
+      {!paid && offer && !offer.prices.length && <p className="hint">Prices could not be loaded just now. Try again soon.</p>}
+      {!paid && <p className="hint">Payment is handled by Stripe. Cancel at any time from here.</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+    </div>
+  );
+}
+
 function AccountPanel({ sync }: { sync: ServerSync }) {
   const { toast } = useApp();
   const [mode, setMode] = useState<"login" | "signup">(sync.signups ? "signup" : "login");
@@ -216,7 +256,8 @@ function AccountPanel({ sync }: { sync: ServerSync }) {
     const feed = sync.account.feed && new URL(sync.account.feed, location.href).href;
     return (
       <>
-        <p>Signed in as <b>{sync.account.name}</b>. Changes reach your other devices as they happen.</p>
+        <p>Signed in as <b>{sync.account.name}</b>. {sync.paused ? "" : "Changes reach your other devices as they happen."}</p>
+        {sync.account.plan && <PlanPanel sync={sync} plan={sync.account.plan} />}
         <Switch
           label="Share my plan as a calendar feed" hint="Subscribe to it from Google, Apple or Outlook. Anyone with the address can read it."
           checked={!!feed} onChange={(on) => void attempt(async () => sync.setAccount(await api<{ feed: string | null }>("/feed", { on })))}
@@ -230,7 +271,7 @@ function AccountPanel({ sync }: { sync: ServerSync }) {
         <Password />
         {error && <p className="error" role="alert">{error}</p>}
         <div className="row">
-          <button type="button" disabled={busy} onClick={() => void attempt(async () => { await sync.leave(); toast("Signed out. This device no longer holds your data."); })}>Sign out</button>
+          <button type="button" disabled={busy} onClick={() => void attempt(async () => { toast((await sync.leave()) ? "Signed out. This device no longer holds your data." : "Signed out. Your plan has changes that were never synced, so it stays on this device."); })}>Sign out</button>
         </div>
       </>
     );
@@ -240,12 +281,12 @@ function AccountPanel({ sync }: { sync: ServerSync }) {
     void attempt(async () => {
       await sync.enter(mode, name, password);
       setPassword("");
-      toast(mode === "signup" ? "Account made. This device is syncing." : "Signed in.");
+      toast(mode === "signup" ? (sync.paused ? "Account made." : "Account made. This device is syncing.") : "Signed in.");
     });
   };
   return (
     <form className="account" onSubmit={submit}>
-      <p className="hint">An account keeps this plan on your server and on every device you sign in from.</p>
+      <p className="hint">An account keeps this plan on this server and on every device you sign in from.{sync.offer && mode === "signup" ? ` Free for ${sync.offer.trialDays} days, no card needed${sync.offer.prices.length ? `, then ${priceList(sync.offer)}` : ""}. Using Leeway on this device alone is always free.` : ""}</p>
       <div className="field"><label htmlFor="acc-name">Name</label><input id="acc-name" type="text" autoComplete="username" autoCapitalize="none" required minLength={2} maxLength={64} value={name} onChange={(e) => setName(e.target.value)} /></div>
       <div className="field"><label htmlFor="acc-pass">Password</label><input id="acc-pass" type="password" autoComplete={mode === "signup" ? "new-password" : "current-password"} required minLength={mode === "signup" ? 8 : 1} maxLength={200} value={password} onChange={(e) => setPassword(e.target.value)} /></div>
       {error && <p className="error" role="alert">{error}</p>}
@@ -263,7 +304,7 @@ function Password() {
   const [old, setOld] = useState("");
   const [next, setNext] = useState("");
   const [error, setError] = useState("");
-  if (!open) return <button type="button" className="text" onClick={() => setOpen(true)}>Change password</button>;
+  if (!open) return <button type="button" className="text start" onClick={() => setOpen(true)}>Change password</button>;
   return (
     <form className="account" onSubmit={(e) => {
       e.preventDefault();

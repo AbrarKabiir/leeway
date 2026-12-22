@@ -1,17 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import { add, begin, closeDialog, dialog, expect, settings, test } from "./helpers.ts";
+import { add, begin, clean, closeDialog, dialog, expect, settings, test } from "./helpers.ts";
 
-/** WCAG A and AA, by machine. Animations are off, so nothing is measured half faded in. */
-async function clean(p: Page, where: string) {
-  // Whatever happens to be scrolled under a sticky bar is not a small target.
-  await p.addStyleTag({ content: ".dialog > header, .dialog > footer { position: static !important; }" });
-  const r = await new AxeBuilder({ page: p }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-  // A block is as tall as it is long, so a short one is small. Every one of them can also be opened from the list.
-  const essential = (rule: string, html: string) => rule === "target-size" && html.includes('class="tile');
-  const found = r.violations.flatMap((v) => v.nodes.filter((n) => !essential(v.id, n.html)).map((n) => `${v.id}: ${n.target.join(" ")} ${n.any[0]?.message ?? n.failureSummary ?? ""}`));
-  expect.soft(found, where).toEqual([]);
-}
 /** Nothing inside a dialog may stick out of it. */
 async function contained(p: Page, where: string) {
   const out = await dialog(p).evaluate((d) => {

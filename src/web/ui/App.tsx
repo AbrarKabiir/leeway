@@ -5,7 +5,7 @@ import { plan as makePlan, type Plan } from "../../core/plan.ts";
 import { dayOf, fmtDur, fmtRange, fmtWhen, wallNow } from "../../core/time.ts";
 import type { CalEvent, Task, World } from "../../core/types.ts";
 import { add, beginBlocks, promises, startWork, stopWork, type Promise as Promised } from "../state/actions.ts";
-import type { CloudSync, ServerSync } from "../state/remote.ts";
+import { ServerSync, type CloudSync } from "../state/remote.ts";
 import type { Workspace } from "../state/workspace.ts";
 import { Calendar, DRAFT } from "./Calendar.tsx";
 import { Composer, type ComposerHandle } from "./Composer.tsx";
@@ -16,7 +16,7 @@ import { CheckIns, Focus, NowCard } from "./Now.tsx";
 import { Palette, type Command } from "./Palette.tsx";
 import { Rescue } from "./Rescue.tsx";
 import { Review } from "./Review.tsx";
-import { Begin, SettingsDialog, deviceZone, type Theme } from "./Settings.tsx";
+import { Begin, SettingsDialog, deviceZone, longDay, type Theme } from "./Settings.tsx";
 import { Sign, TimeOffDialog } from "./Sign.tsx";
 import { Tasks } from "./Tasks.tsx";
 import { impact } from "./words.ts";
@@ -157,6 +157,21 @@ export function App({ ws, sync, watch }: { ws: Workspace; sync: ServerSync | Clo
     const id = setTimeout(() => setToast(null), toast.undo ? 7000 : 4500);
     return () => clearTimeout(id);
   }, [toast]);
+  // Coming back from Stripe.
+  const returning = useRef(new URLSearchParams(location.search).get("billing"));
+  const account = sync instanceof ServerSync ? sync.account : null;
+  useEffect(() => {
+    if (!returning.current || !account || !(sync instanceof ServerSync)) return;
+    const done = returning.current === "done";
+    returning.current = null;
+    history.replaceState(null, "", location.pathname);
+    if (done) sync.settle().then((p) => p?.state === "paid" && say("You are subscribed. Everything is syncing."), () => say("Could not check your subscription. Reload in a moment."));
+  }, [account, sync, say]);
+  const trial = account?.plan;
+  const daysLeft = trial ? Math.ceil((trial.trialEnds - Date.now()) / 86_400_000) : 0;
+  const nudge = trial?.state === "ended" ? "Your free trial has ended, so sync is paused. Your plan still works on this device."
+    : trial?.state === "failing" ? "Your last payment did not go through."
+    : trial?.state === "trial" && daysLeft <= 3 ? `Your free trial ends on ${longDay(trial.trialEnds)}.` : null;
   const goTo = useCallback((d: number) => (setFrom(d), setView((v) => (v === "review" ? "plan" : v))), []);
   const hues = useMemo(() => new Map(world.tags.map((t) => [t.name, t.hue])), [world]);
 
@@ -259,6 +274,12 @@ export function App({ ws, sync, watch }: { ws: Workspace; sync: ServerSync | Clo
             <button type="button" onClick={() => setOpen({ at: "begin" })}>Start my own</button>
           </div>
         )}
+        {nudge && ws.mode === "own" && (
+          <div className="sample" role="note">
+            <p>{nudge}</p>
+            <button type="button" onClick={() => setOpen({ at: "settings", part: "account" })}>{trial?.state === "failing" ? "Update card" : "See plans"}</button>
+          </div>
+        )}
         <main>
           <aside>
             <Sign />
@@ -297,7 +318,7 @@ export function App({ ws, sync, watch }: { ws: Workspace; sync: ServerSync | Clo
       {open?.at === "rescue" && <Rescue jobId={open.jobId} onClose={close} />}
       {open?.at === "off" && <TimeOffDialog onClose={close} />}
       {open?.at === "begin" && <Begin onClose={close} />}
-      {open?.at === "settings" && <SettingsDialog onClose={close} theme={theme} onTheme={setTheme} notify={notify} onNotify={(on) => void askNotify(on)} />}
+      {open?.at === "settings" && <SettingsDialog part={open.part} onClose={close} theme={theme} onTheme={setTheme} notify={notify} onNotify={(on) => void askNotify(on)} />}
       {open?.at === "palette" && <Palette commands={commands} onClose={close} />}
       {open?.at === "focus" && <Focus onClose={close} />}
       {open?.at === "keys" && (

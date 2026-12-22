@@ -1,17 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
-import { add, begin, closeDialog, dialog, expect, leeway, settings, task, test, tile, toast } from "./helpers.ts";
+import { account, add, begin, closeDialog, dialog, expect, leeway, settings, task, test, tile, toast, who } from "./helpers.ts";
 
-const who = () => `user-${Math.random().toString(36).slice(2, 10)}`;
-async function account(p: Page, how: "Make an account" | "Sign in", name: string) {
-  await settings(p);
-  if (how === "Sign in") await dialog(p).getByRole("button", { name: "I have one" }).click();
-  await dialog(p).getByLabel("Name", { exact: true }).fill(name);
-  await dialog(p).getByLabel("Password", { exact: true }).fill("correct horse battery");
-  await dialog(p).getByRole("button", { name: how }).click();
-  await expect(dialog(p)).toContainText(`Signed in as ${name}`);
-  await closeDialog(p);
-}
 const synced = (p: Page) => expect(p.locator(".sync")).toHaveClass(/synced/);
 
 test("work survives a reload", async ({ device }) => {
